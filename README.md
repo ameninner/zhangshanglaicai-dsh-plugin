@@ -23,13 +23,13 @@
 
 ## 安装
 
-### 从 npm 安装（维护者发布后）
+### 从 npm 安装
 
 ```bash
 dsh plugin --profile desktop add dsh-zhangshanglaicai@1.0.0
 ```
 
-### 从发布包安装（GitHub Release 创建后）
+### 从 GitHub Release 安装
 
 下载 GitHub Release 中的 `dsh-zhangshanglaicai-1.0.0.tgz`，然后执行：
 
@@ -120,7 +120,7 @@ npm test            # 隐私、元数据、隔离环境身份、桥接启停与�
 npm pack --dry-run  # 检查实际会进入 npm 包的文件
 ```
 
-首次发布步骤与 GitHub / 社区市场说明见 [PUBLISHING.md](./PUBLISHING.md)。
+版本发布与 GitHub / 社区市场说明见 [PUBLISHING.md](./PUBLISHING.md)。
 
 ## 许可证
 

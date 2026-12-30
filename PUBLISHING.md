@@ -4,11 +4,11 @@
 
 ## 0. 当前状态
 
-- 包名：`dsh-zhangshanglaicai`（未 scoped；2026-12-30 查询 npm registry 返回 E404，尚未发布）。
+- 包名：`dsh-zhangshanglaicai`（未 scoped）；实际发布版本以 npm registry 与 [GitHub Releases](https://github.com/ameninner/zhangshanglaicai-dsh-plugin/releases) 为准。
 - 版本：`1.0.0`。
 - 代码与运行依赖：Node.js 22+（DSH 已带）、Python 3.8+；无 npm 第三方依赖、无原生编译。
 - 本目录没有包含 Android APK。它是桌面端插件与手机通信协议的电脑侧部分；客户端需要单独发布并让用户从可信来源安装。
-- **尚未执行** `git push`、创建 GitHub Release、`npm publish` 或向任何社区索引提交 PR。
+- 公开仓库：<https://github.com/ameninner/zhangshanglaicai-dsh-plugin>。社区索引收录需另行提交并等待维护者确认；本文件不代表已收录。
 
 ## 1. 发布前质量门
 
