@@ -1,0 +1,17 @@
+node_modules/
+*.tgz
+*.zip
+.DS_Store
+*.log
+.env
+.env.*
+coverage/
+.plugin-market-cache/
+
+# Local runtime state and credentials must never be committed.
+.credentials*
+bridge_token.txt
+bridge_identity.json
+bridge_name.txt
+remote_devices.json
+remote_pairing.json

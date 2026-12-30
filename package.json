@@ -1,0 +1,58 @@
+{
+  "name": "dsh-zhangshanglaicai",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "掌上来财的 DSH 桥接插件：为已配对的 Android 客户端提供会话、聊天、模型切换与设备管理接口。",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ameninner/zhangshanglaicai-dsh-plugin.git"
+  },
+  "homepage": "https://github.com/ameninner/zhangshanglaicai-dsh-plugin#readme",
+  "bugs": {
+    "url": "https://github.com/ameninner/zhangshanglaicai-dsh-plugin/issues"
+  },
+  "icon": "assets/icon-192.png",
+  "engines": {
+    "node": ">=22",
+    "dsh": "^0.4.0-rc.1"
+  },
+  "exports": {
+    ".": "./lib/index.js",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./assets/icon-192.png"
+  },
+  "bin": {
+    "zhangshanglaicai-pair": "./bin/pair.mjs"
+  },
+  "files": [
+    "lib/index.js",
+    "bin/pair.mjs",
+    "runtime/remote_bridge.py",
+    "runtime/remote_pair.py",
+    "cordis.patch.yml",
+    "assets/icon-192.png",
+    "locale/*.json",
+    "README.md",
+    "SECURITY.md",
+    "CHANGELOG.md",
+    "PUBLISHING.md"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "privacy": "node scripts/privacy-scan.mjs",
+    "prepack": "npm run privacy && npm test"
+  },
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "remote-control",
+    "android"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

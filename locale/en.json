@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Zhangshang Laicai phone bridge",
+    "description": "View and operate local DSH sessions from a paired Android client. After enabling, run zhangshanglaicai-pair in a terminal to create a one-time pairing code. Supports chat, model selection, session management, and attachments. The bridge uses plain HTTP and listens on port 3000 by default; use it only on a trusted network. Disabling the plugin stops the bridge it started; paired devices remain until revoked with the pairing tool."
+  }
+}

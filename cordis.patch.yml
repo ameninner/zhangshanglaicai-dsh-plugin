@@ -1,0 +1,4 @@
+- insert:
+    - id: zhangshanglaicai-remote
+      name: dsh-zhangshanglaicai
+      config: {}
