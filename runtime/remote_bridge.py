@@ -49,7 +49,7 @@ DEVICES_FILE = os.path.join(HERE, "remote_devices.json")
 PAIRING_FILE = os.path.join(HERE, "remote_pairing.json")
 IDENTITY_FILE = os.path.join(HERE, "bridge_identity.json")
 NAME_FILE = os.path.join(HERE, "bridge_name.txt")
-APP_VERSION = "1.5.0"
+APP_VERSION = "1.6.0"
 PAIR_PREFIX = "zlc-pair:"
 PORT = int(os.environ.get("BRIDGE_PORT", "3000"))
 
@@ -106,8 +106,12 @@ def _desktop_pids():
         except Exception:
             return []
     try:
-        out = subprocess.run(["pgrep", "-f", "dsh-desktop-host/lib/index.js"], capture_output=True, text=True, timeout=3).stdout
-        return [x.strip() for x in out.split() if x.strip().isdigit()]
+        # macOS 的 pgrep 只匹配进程名（会截断长脚本参数），找不到 Electron 主进程。
+        # 读取 ps 的完整命令行，只认真正加载 dsh-desktop-host 的进程。
+        out = subprocess.run(["ps", "-axww", "-o", "pid=,command="], capture_output=True, text=True, timeout=3).stdout
+        marker = "dsh-desktop-host/lib/index.js"
+        return [cols[0] for line in out.splitlines() if marker in line
+                for cols in [line.strip().split(None, 1)] if cols and cols[0].isdigit()]
     except Exception:
         return []
 
@@ -195,8 +199,9 @@ def rpc(method, args, args_key="request", timeout=30, flat=False):
                 raise
             except urllib.error.HTTPError as exc:
                 last = "HTTP %s" % exc.code
-                if exc.code != 404:
-                    break
+                # 桌面主进程还会开放若干内部监听端口；它们可能返回 401/403，
+                # 不能据此断定“DSH 不可达”，继续尝试同一进程的其它端口。
+                continue
             except Exception as exc:
                 last = type(exc).__name__
         if attempt == 0:
@@ -1302,6 +1307,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         self._json(200, ledger.delete_balance_item(body.get("id")))
                     else:
                         self._json(200, ledger.save_balance_item(body))
+                elif action in ("recurring", "recurring-expense"):
+                    if body.get("action") == "delete":
+                        self._json(200, ledger.delete_recurring_expense(body.get("id")))
+                    else:
+                        self._json(200, ledger.save_recurring_expense(body))
+                elif action == "todo":
+                    if body.get("action") == "delete":
+                        self._json(200, ledger.delete_todo(body.get("id")))
+                    else:
+                        self._json(200, ledger.save_todo(body))
                 else:
                     self._json(404, {"ok": False, "error": "not found"})
                 return

@@ -5,7 +5,7 @@
 ## 0. 当前状态
 
 - 包名：`dsh-zhangshanglaicai`（未 scoped）；实际发布版本以 npm registry 与 [GitHub Releases](https://github.com/ameninner/zhangshanglaicai-dsh-plugin/releases) 为准。
-- 版本：`1.5.0`。
+- 版本：`1.6.0`。
 - 代码与运行依赖：Node.js 22+（DSH 已带）、Python 3.8+；无 npm 第三方依赖、无原生编译。
 - 本目录没有包含 Android APK。它是桌面端插件与手机通信协议的电脑侧部分；客户端需要单独发布并让用户从可信来源安装。
 - 公开仓库：<https://github.com/ameninner/zhangshanglaicai-dsh-plugin>。社区索引收录需另行提交并等待维护者确认；本文件不代表已收录。
@@ -22,7 +22,7 @@ npm pack --dry-run
 
 当前测试范围：隐私门、包元数据与版本一致性、中英文市场文案、图标签名与体积、临时 `DSH_HOME` 下首次身份生成、合成凭据配对与响应、新建会话默认目录、桥接自动启停、重复实例端口保护、资产余额幂等、标签改名/重名拒绝/删除后账目与金额保留，以及分类新增/归档/重名与最后分类保护/历史统计保留。已在 macOS arm64 / Node 26 / Python 3.14 实测，分类管理另在 Android 真机验证在线与离线队列；Linux、Windows 仍需在上线前用 CI 或真机补证。
 
-发布包生成后建议解包再扫一遍：`mkdir /tmp/zlc-unpacked && tar -xzf dsh-zhangshanglaicai-1.5.0.tgz -C /tmp/zlc-unpacked && npm run privacy -- /tmp/zlc-unpacked/package`。
+发布包生成后建议解包再扫一遍：`mkdir /tmp/zlc-unpacked && tar -xzf dsh-zhangshanglaicai-1.6.0.tgz -C /tmp/zlc-unpacked && npm run privacy -- /tmp/zlc-unpacked/package`。
 
 ## 2. 建立公开 GitHub 仓库
 
@@ -68,7 +68,7 @@ git push origin v1.0.0
 
 ```bash
 npm pack
-# 生成 dsh-zhangshanglaicai-1.5.0.tgz
+# 生成 dsh-zhangshanglaicai-1.6.0.tgz
 ```
 
 在 GitHub 网页创建 Release，Tag 选 `v1.0.0`，上传该 `.tgz`；不要把 `.tgz` 提交回 Git 仓库。
@@ -97,7 +97,7 @@ npm publish
 ```bash
 cd "$(mktemp -d)"
 npm init -y
-npm install dsh-zhangshanglaicai@1.5.0
+npm install dsh-zhangshanglaicai@1.6.0
 npx zhangshanglaicai-pair --help
 ```
 

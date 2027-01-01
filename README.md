@@ -11,6 +11,8 @@
 - 发送消息（文本、图片、文件）、流式事件、停止生成、执行斜杠命令。
 - 读取 DSH 当前模型目录，选择会话模型与推理档位。
 - 本地记账：收支明细、分类、自定义标签、月度统计、资产/负债账本和可选 AI 分析摘要；电脑保存主账本，手机保留最近读取的缓存与离线待同步队列，恢复连接后自动同步。
+- 每月定时支出：按固定金额、日期、分类和备注设置，到日自动入账；支持跨月补记、重复读取幂等、修改只影响未来、删除保留历史账目。
+- 独立待办：与记账平级，支持到期日、多行备注、完成/恢复及删除；待办不参与收支统计，可离线保存并同步。
 - 分类可新增和删除：手机端「管理分类」按支出/收入维护名称与图标；删除只是停用，历史账目、原名、统计和 AI 摘要仍保留，至少保留一个可用分类。
 - 标签可新增、改名、删除：标签管理页独立保存；改名同步到所有关联账目与统计，删除只解除标签关系，不删除账目、不改金额和结余。
 - 资产账本：手动记录当前资产与负债余额，实时计算总资产、总负债、净资产；余额为时点值，不随日常收支自动变化。
@@ -30,15 +32,15 @@
 ### 从 npm 安装
 
 ```bash
-dsh plugin --profile desktop add dsh-zhangshanglaicai@1.5.0
+dsh plugin --profile desktop add dsh-zhangshanglaicai@1.6.0
 ```
 
 ### 从 GitHub Release 安装
 
-下载 GitHub Release 中的 `dsh-zhangshanglaicai-1.5.0.tgz`，然后执行：
+下载 GitHub Release 中的 `dsh-zhangshanglaicai-1.6.0.tgz`，然后执行：
 
 ```bash
-dsh plugin --profile desktop add ./dsh-zhangshanglaicai-1.5.0.tgz
+dsh plugin --profile desktop add ./dsh-zhangshanglaicai-1.6.0.tgz
 ```
 
 也可以在 DSH 的插件管理界面选择本地插件包安装。安装后重启或重新加载 DSH，让插件生效。

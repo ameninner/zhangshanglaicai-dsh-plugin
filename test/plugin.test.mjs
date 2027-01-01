@@ -127,7 +127,7 @@ test('bundled bridge starts on an isolated port, survives a second plugin instan
   assert.ok(await waitFor(() => isBridgeHealthy(port)), `bridge did not become healthy: ${JSON.stringify(primary.logs)}`)
   const health = await (await fetch(`http://127.0.0.1:${port}/health`)).json()
   assert.equal(health.service, 'zhangshanglaicai-remote')
-  assert.equal(health.version, '1.5.0')
+  assert.equal(health.version, '1.6.0')
   assert.equal(health.computerName, '我的电脑')
   secondary = harness(port, secondaryState)
   assert.ok(await waitFor(() => secondary.logs.some(([, line]) => line.includes('already in use by another bridge process'))))

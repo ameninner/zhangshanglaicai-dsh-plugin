@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """旺财本地账本：电脑上的单文件 SQLite，金额一律以整数分存储。"""
+import calendar
 import datetime
 import os
 import re
@@ -12,7 +13,7 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 ROOT = os.path.abspath(os.environ.get("WANGCAI_DATA_DIR") or os.path.join(os.path.expanduser("~"), ".dsh", "wangcai"))
 DB_PATH = os.path.join(ROOT, "wangcai.db")
 MAX_CENTS = 999_999_999_99
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 MAX_TAGS = 8
 DEFAULT_ACCOUNT_ID = "cash"
 _lock = threading.RLock()
@@ -80,7 +81,7 @@ def _init(conn):
       amount_cents INTEGER NOT NULL CHECK(amount_cents > 0),
       category_id TEXT NOT NULL REFERENCES categories(id), account_id TEXT NOT NULL REFERENCES accounts(id),
       note TEXT NOT NULL DEFAULT '', occurred_at TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
-      deleted_at TEXT, idempotency_key TEXT UNIQUE
+      deleted_at TEXT, idempotency_key TEXT UNIQUE, recurring_id TEXT, recurring_month TEXT
     );
     CREATE TABLE IF NOT EXISTS tags (
       id TEXT PRIMARY KEY, name TEXT NOT NULL, normalized_name TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL
@@ -97,6 +98,23 @@ def _init(conn):
       note TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
       deleted_at TEXT
     );
+    CREATE TABLE IF NOT EXISTS recurring_expenses (
+      id TEXT PRIMARY KEY, amount_cents INTEGER NOT NULL CHECK(amount_cents > 0),
+      category_id TEXT NOT NULL REFERENCES categories(id), note TEXT NOT NULL DEFAULT '',
+      day_of_month INTEGER NOT NULL CHECK(day_of_month BETWEEN 1 AND 31),
+      start_month TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT
+    );
+    CREATE TABLE IF NOT EXISTS recurring_charges (
+      rule_id TEXT NOT NULL REFERENCES recurring_expenses(id), month TEXT NOT NULL,
+      transaction_id TEXT NOT NULL REFERENCES transactions(id), created_at TEXT NOT NULL,
+      PRIMARY KEY(rule_id, month)
+    );
+    CREATE TABLE IF NOT EXISTS todos (
+      id TEXT PRIMARY KEY, title TEXT NOT NULL, note TEXT NOT NULL DEFAULT '',
+      due_date TEXT, completed INTEGER NOT NULL DEFAULT 0, completed_at TEXT,
+      created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT
+    );
     CREATE INDEX IF NOT EXISTS idx_txn_occurred ON transactions(occurred_at) WHERE deleted_at IS NULL;
     CREATE INDEX IF NOT EXISTS idx_txn_category ON transactions(category_id) WHERE deleted_at IS NULL;
     CREATE INDEX IF NOT EXISTS idx_txn_tag ON transaction_tags(tag_id);
@@ -106,6 +124,14 @@ def _init(conn):
     if "deleted_at" not in category_columns:
         # v4: categories are archived instead of deleted, so old transactions keep their names/stats.
         conn.execute("ALTER TABLE categories ADD COLUMN deleted_at TEXT")
+    txn_columns = {row[1] for row in conn.execute("PRAGMA table_info(transactions)")}
+    if "recurring_id" not in txn_columns:
+        conn.execute("ALTER TABLE transactions ADD COLUMN recurring_id TEXT")
+    if "recurring_month" not in txn_columns:
+        conn.execute("ALTER TABLE transactions ADD COLUMN recurring_month TEXT")
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_txn_recurring ON transactions(recurring_id,recurring_month) WHERE recurring_id IS NOT NULL")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_recurring_active ON recurring_expenses(created_at) WHERE deleted_at IS NULL")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_todo_active ON todos(completed,due_date) WHERE deleted_at IS NULL")
     now = _now()
     with conn:
         for cid, name, emoji, kind, order in CATEGORIES:
@@ -166,7 +192,8 @@ def _public_txn(row, tags=None):
     return {"id": row["id"], "kind": row["kind"], "amountCents": row["amount_cents"],
             "categoryId": row["category_id"], "accountId": row["account_id"], "note": row["note"],
             "tags": list(tags or []),
-            "occurredAt": row["occurred_at"], "createdAt": row["created_at"], "updatedAt": row["updated_at"]}
+            "occurredAt": row["occurred_at"], "createdAt": row["created_at"], "updatedAt": row["updated_at"],
+            "recurringId": row["recurring_id"], "recurringMonth": row["recurring_month"]}
 
 
 def _category_rows(conn, archived=False):
@@ -308,11 +335,216 @@ def _net_worth(items):
     return {"assetsCents": assets, "liabilitiesCents": liabilities, "netCents": assets - liabilities}
 
 
+def _recurring_rows(conn, today=None):
+    today = today or datetime.date.today()
+    current = today.strftime("%Y-%m")
+    charged = {}
+    for link in conn.execute("SELECT rule_id,month FROM recurring_charges"):
+        charged.setdefault(link["rule_id"], set()).add(link["month"])
+    rows = []
+    for r in conn.execute("SELECT * FROM recurring_expenses WHERE deleted_at IS NULL ORDER BY created_at,id"):
+        months = charged.get(r["id"], set())
+        candidate = max(r["start_month"], current)
+        # The next due date is the first scheduled date that is today/future and not yet booked.
+        next_due = None
+        for _ in range(1200):
+            year, mon = map(int, candidate.split("-"))
+            day = min(r["day_of_month"], calendar.monthrange(year, mon)[1])
+            due = datetime.date(year, mon, day)
+            if due >= today and candidate not in months:
+                next_due = due.isoformat()
+                break
+            candidate = _shift_month(candidate, 1)
+        rows.append({"id": r["id"], "amountCents": r["amount_cents"], "categoryId": r["category_id"],
+                     "note": r["note"], "dayOfMonth": r["day_of_month"], "startMonth": r["start_month"],
+                     "enabled": bool(r["enabled"]), "nextDue": next_due,
+                     "createdAt": r["created_at"], "updatedAt": r["updated_at"]})
+    return rows
+
+
+def _process_recurring(conn, today=None):
+    """Materialize due monthly expenses once per rule/month, including catch-up after downtime."""
+    today = today or datetime.date.today()
+    current = today.strftime("%Y-%m")
+    rules = conn.execute("""SELECT * FROM recurring_expenses WHERE deleted_at IS NULL AND enabled=1
+        AND start_month<=? ORDER BY created_at,id""", (current,)).fetchall()
+    for rule in rules:
+        month = rule["start_month"]
+        while month <= current:
+            year, mon = map(int, month.split("-"))
+            day = min(rule["day_of_month"], calendar.monthrange(year, mon)[1])
+            due = datetime.date(year, mon, day)
+            if due <= today and not conn.execute("SELECT 1 FROM recurring_charges WHERE rule_id=? AND month=?", (rule["id"], month)).fetchone():
+                now = _now()
+                txn_id = "txn_rec_" + rule["id"][4:28] + "_" + month.replace("-", "")
+                occurred = due.isoformat() + "T09:00:00"
+                conn.execute("""INSERT OR IGNORE INTO transactions(id,kind,amount_cents,category_id,account_id,note,
+                    occurred_at,created_at,updated_at,idempotency_key,recurring_id,recurring_month)
+                    VALUES(?, 'expense', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (txn_id, rule["amount_cents"], rule["category_id"], DEFAULT_ACCOUNT_ID, rule["note"], occurred,
+                     now, now, "recurring:%s:%s" % (rule["id"], month), rule["id"], month))
+                conn.execute("INSERT OR IGNORE INTO recurring_charges(rule_id,month,transaction_id,created_at) VALUES(?,?,?,?)",
+                             (rule["id"], month, txn_id, now))
+            month = _shift_month(month, 1)
+
+
+def save_recurring_expense(payload):
+    if not isinstance(payload, dict):
+        raise LedgerError("定时支出数据格式不正确")
+    cents = _cents(payload.get("amount"))
+    try:
+        day = int(payload.get("dayOfMonth"))
+    except (TypeError, ValueError):
+        raise LedgerError("请选择每月扣款日期")
+    if str(day) != str(payload.get("dayOfMonth")) or not 1 <= day <= 31:
+        raise LedgerError("每月日期需为 1–31 日")
+    note = str(payload.get("note") or "").strip()
+    if len(note) > 200 or any(not ch.isprintable() for ch in note):
+        raise LedgerError("定时支出备注不能超过 200 字，且不能包含不可见控制字符")
+    rid = payload.get("id")
+    if rid is not None and (not isinstance(rid, str) or not re.fullmatch(r"rec_[0-9a-zA-Z_-]{8,64}", rid)):
+        raise LedgerError("定时支出编号无效")
+    now = _now()
+    today = datetime.date.today()
+    with _lock:
+        conn = _connect()
+        try:
+            with conn:
+                cat = conn.execute("SELECT id,kind,deleted_at FROM categories WHERE id=?", (str(payload.get("categoryId") or ""),)).fetchone()
+                if not cat or cat["deleted_at"] is not None or cat["kind"] != "expense":
+                    raise LedgerError("定时支出只能选择可用的支出分类")
+                old = conn.execute("SELECT * FROM recurring_expenses WHERE id=?", (rid,)).fetchone() if rid else None
+                if old and old["deleted_at"] is not None:
+                    raise LedgerError("这条定时支出已删除，请重新新建", 409)
+                if old:
+                    conn.execute("""UPDATE recurring_expenses SET amount_cents=?,category_id=?,note=?,day_of_month=?,
+                        updated_at=? WHERE id=?""", (cents, cat["id"], note, day, now, rid))
+                    # Upcoming charges use the new values; already-booked months stay untouched.
+                    if old["enabled"]:
+                        conn.execute("UPDATE recurring_expenses SET enabled=1 WHERE id=?", (rid,))
+                else:
+                    rid = rid or ("rec_" + uuid.uuid4().hex[:24])
+                    start = today.strftime("%Y-%m")
+                    requested_start = str(payload.get("startMonth") or "").strip()
+                    if requested_start:
+                        if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", requested_start):
+                            raise LedgerError("定时支出起始月份格式应为 YYYY-MM")
+                        # Offline rules keep the phone's creation month. This lets a rule
+                        # queued on Jan 31 catch up its Jan charge when it syncs in Feb.
+                        if not (_shift_month(today.strftime("%Y-%m"), -36) <= requested_start <= _shift_month(today.strftime("%Y-%m"), 24)):
+                            raise LedgerError("定时支出起始月份超出允许范围")
+                        start = requested_start
+                    elif day < today.day:
+                        start = _shift_month(start, 1)
+                    conn.execute("""INSERT INTO recurring_expenses(id,amount_cents,category_id,note,day_of_month,start_month,
+                        enabled,created_at,updated_at) VALUES(?,?,?,?,?,?,1,?,?)""",
+                        (rid, cents, cat["id"], note, day, start, now, now))
+                _process_recurring(conn, today)
+            row = next(x for x in _recurring_rows(conn, today) if x["id"] == rid)
+            return {"ok": True, "recurringExpense": row}
+        finally:
+            conn.close()
+
+
+def delete_recurring_expense(rid):
+    if not isinstance(rid, str) or not re.fullmatch(r"rec_[0-9a-zA-Z_-]{8,64}", rid):
+        raise LedgerError("定时支出编号无效")
+    now = _now()
+    with _lock:
+        conn = _connect()
+        try:
+            with conn:
+                cur = conn.execute("UPDATE recurring_expenses SET deleted_at=?,updated_at=?,enabled=0 WHERE id=? AND deleted_at IS NULL", (now, now, rid))
+                kept = conn.execute("SELECT COUNT(*) AS n FROM recurring_charges WHERE rule_id=?", (rid,)).fetchone()["n"]
+            return {"ok": True, "deleted": rid, "alreadyDeleted": cur.rowcount == 0, "keptTransactions": kept}
+        finally:
+            conn.close()
+
+
+def _public_todo(row):
+    return {"id": row["id"], "title": row["title"], "note": row["note"], "dueDate": row["due_date"] or "",
+            "completed": bool(row["completed"]), "completedAt": row["completed_at"],
+            "createdAt": row["created_at"], "updatedAt": row["updated_at"]}
+
+
+def _todo_rows(conn):
+    return [_public_todo(r) for r in conn.execute("""SELECT * FROM todos WHERE deleted_at IS NULL
+        ORDER BY completed ASC, CASE WHEN due_date IS NULL THEN 1 ELSE 0 END, due_date ASC, created_at DESC""")]
+
+
+def save_todo(payload):
+    if not isinstance(payload, dict):
+        raise LedgerError("待办数据格式不正确")
+    tid = payload.get("id")
+    if tid is not None and (not isinstance(tid, str) or not re.fullmatch(r"todo_[0-9a-zA-Z_-]{8,64}", tid)):
+        raise LedgerError("待办编号无效")
+    now = _now()
+    with _lock:
+        conn = _connect()
+        try:
+            with conn:
+                old = conn.execute("SELECT * FROM todos WHERE id=?", (tid,)).fetchone() if tid else None
+                if old and old["deleted_at"] is not None:
+                    raise LedgerError("这个待办已删除", 409)
+                if old and not all(k in payload for k in ("title", "note", "dueDate", "completed")):
+                    # Small offline patches (for example, just ticking a checkbox) keep other fields intact.
+                    for key, column in (("title", "title"), ("note", "note"), ("dueDate", "due_date"), ("completed", "completed")):
+                        if key not in payload:
+                            payload = dict(payload)
+                            payload[key] = bool(old[column]) if key == "completed" else old[column]
+                title = re.sub(r"\s+", " ", unicodedata.normalize("NFKC", str(payload.get("title") or ""))).strip()
+                if not title or len(title) > 120 or any(not ch.isprintable() for ch in title):
+                    raise LedgerError("待办标题需为 1–120 个可见字符")
+                note = str(payload.get("note") or "").strip()
+                if len(note) > 500 or any(not ch.isprintable() and ch not in "\n\t" for ch in note):
+                    raise LedgerError("待办备注不能超过 500 字，且不能包含不可见控制字符")
+                due = str(payload.get("dueDate") or "").strip()
+                if due:
+                    try:
+                        parsed = datetime.datetime.strptime(due, "%Y-%m-%d")
+                    except ValueError:
+                        raise LedgerError("待办日期格式应为 YYYY-MM-DD")
+                    if parsed.strftime("%Y-%m-%d") != due:
+                        raise LedgerError("待办日期无效")
+                completed_raw = payload.get("completed", False)
+                if not isinstance(completed_raw, bool):
+                    raise LedgerError("待办完成状态无效")
+                completed = 1 if completed_raw else 0
+                completed_at = (old["completed_at"] if old and old["completed"] and completed else now) if completed else None
+                if old:
+                    conn.execute("UPDATE todos SET title=?,note=?,due_date=?,completed=?,completed_at=?,updated_at=? WHERE id=?",
+                                 (title, note, due or None, completed, completed_at, now, tid))
+                else:
+                    tid = tid or ("todo_" + uuid.uuid4().hex[:24])
+                    conn.execute("""INSERT INTO todos(id,title,note,due_date,completed,completed_at,created_at,updated_at)
+                        VALUES(?,?,?,?,?,?,?,?)""", (tid, title, note, due or None, completed, completed_at, now, now))
+            row = conn.execute("SELECT * FROM todos WHERE id=?", (tid,)).fetchone()
+            return {"ok": True, "todo": _public_todo(row)}
+        finally:
+            conn.close()
+
+
+def delete_todo(tid):
+    if not isinstance(tid, str) or not re.fullmatch(r"todo_[0-9a-zA-Z_-]{8,64}", tid):
+        raise LedgerError("待办编号无效")
+    now = _now()
+    with _lock:
+        conn = _connect()
+        try:
+            with conn:
+                cur = conn.execute("UPDATE todos SET deleted_at=?,updated_at=? WHERE id=? AND deleted_at IS NULL", (now, now, tid))
+            return {"ok": True, "deleted": tid, "alreadyDeleted": cur.rowcount == 0}
+        finally:
+            conn.close()
+
+
 def state(month=None):
     month = _month(month)
     with _lock:
         conn = _connect()
         try:
+            with conn:
+                _process_recurring(conn)
             report = _report(conn, month)
             tag_map = _txn_tag_map(conn)
             txns = [_public_txn(r, tag_map.get(r["id"])) for r in conn.execute("""SELECT * FROM transactions WHERE deleted_at IS NULL
@@ -328,7 +560,8 @@ def state(month=None):
             report["aiBrief"] = brief
             return {"ok": True, "month": month, "categories": _category_rows(conn), "archivedCategories": _category_rows(conn, archived=True),
                     "accounts": _account_rows(conn),
-                    "tags": _tag_rows(conn), "transactions": txns, "report": report, "balanceItems": items, "netWorth": worth}
+                    "tags": _tag_rows(conn), "transactions": txns, "report": report, "balanceItems": items, "netWorth": worth,
+                    "recurringExpenses": _recurring_rows(conn), "todos": _todo_rows(conn)}
         finally:
             conn.close()
 
@@ -462,6 +695,9 @@ def delete_category(category_id):
                 remaining = conn.execute("SELECT COUNT(*) AS n FROM categories WHERE kind=? AND deleted_at IS NULL", (old["kind"],)).fetchone()["n"]
                 if remaining <= 1:
                     raise LedgerError("至少保留一个可用的%s分类" % ("支出" if old["kind"] == "expense" else "收入"))
+                planned = conn.execute("SELECT COUNT(*) AS n FROM recurring_expenses WHERE category_id=? AND deleted_at IS NULL", (category_id,)).fetchone()["n"]
+                if planned:
+                    raise LedgerError("这个分类正被每月定时支出使用，请先修改或删除对应的定时支出", 409)
                 used = conn.execute("SELECT COUNT(*) AS n FROM transactions WHERE category_id=? AND deleted_at IS NULL", (category_id,)).fetchone()["n"]
                 conn.execute("UPDATE categories SET deleted_at=? WHERE id=? AND deleted_at IS NULL", (now, category_id))
             return {"ok": True, "deleted": category_id, "alreadyDeleted": False, "keptTransactions": used}

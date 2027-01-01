@@ -56,7 +56,7 @@ test('bundled ledger records assets and liabilities, computes net worth, and kee
   assert.equal(result.status, 0, result.stderr || result.stdout)
   const got = JSON.parse(result.stdout)
   assert.equal(got.ok, true)
-  assert.equal(got.version, '4')
+  assert.equal(got.version, '5')
   assert.equal(got.invalidCount, 5)
   for (const col of ['id', 'name', 'kind', 'amount_cents', 'note', 'created_at', 'updated_at', 'deleted_at']) {
     assert.ok(got.columns.includes(col), `missing balance_items.${col}`)

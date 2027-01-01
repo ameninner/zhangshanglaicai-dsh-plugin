@@ -78,7 +78,7 @@ test('fresh installation has neutral identity and creates sessions in the user h
   const output = run(python.command, [...python.prefix, '-c', script], { ...env, BRIDGE_UNDER_TEST: path.join(runtime, 'remote_bridge.py'), PAIR_CODE: code })
   const result = JSON.parse(output)
   assert.equal(result.pairOk, true)
-  assert.equal(result.version, '1.5.0')
+  assert.equal(result.version, '1.6.0')
   assert.equal(result.pairHost, '我的电脑')
   assert.equal(result.pairComputer, '我的电脑')
   assert.equal(result.bootstrapHost, '我的电脑')

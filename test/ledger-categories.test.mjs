@@ -66,7 +66,7 @@ test('bundled ledger adds and archives categories while preserving balances, lab
   })
   assert.equal(result.status, 0, result.stderr || result.stdout)
   const got = JSON.parse(result.stdout)
-  assert.equal(got.version, '4')
+  assert.equal(got.version, '5')
   assert.equal(got.hasArchivedColumn, true)
   assert.deepEqual(got.errors, ['同名支出分类', '空名称', '错误类型', '已删除分类不能再记账', '最后一个收入分类'])
   assert.equal(got.activeIncome, 1)
