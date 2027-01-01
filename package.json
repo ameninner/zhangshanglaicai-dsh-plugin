@@ -1,8 +1,8 @@
 {
   "name": "dsh-zhangshanglaicai",
-  "version": "1.0.0",
+  "version": "1.5.0",
   "type": "module",
-  "description": "掌上来财的 DSH 桥接插件：为已配对的 Android 客户端提供会话、聊天、模型切换与设备管理接口。",
+  "description": "旺财（原掌上来财）的 DSH 桥接插件：为已配对的 Android 客户端提供会话、聊天、模型切换、设备管理，以及向手机回复投递文件和本地记账接口。",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -37,7 +37,9 @@
     "README.md",
     "SECURITY.md",
     "CHANGELOG.md",
-    "PUBLISHING.md"
+    "PUBLISHING.md",
+    "lib/delivery.js",
+    "runtime/wangcai_ledger.py"
   ],
   "scripts": {
     "test": "node --test test/*.test.mjs",

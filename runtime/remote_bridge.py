@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""掌上来财的本地 DSH 桥。
+"""旺财 v4 的远程 DSH 桥。
 
 独立进程，通过 DSH Web 的同源签名 cookie 调用宿主 RPC；手机只和本进程说话。
 覆盖：会话目录 / 工作区 / 历史 / 发送 + 实时事件流 / 停止 / 重命名 /
 归档 / 置顶 / 选择模型与推理档位 / 新建会话。所有写操作都落到 DSH 本体。
 """
 import base64
+import datetime
 import hashlib
 import hmac
 import http.server
@@ -26,18 +27,29 @@ import urllib.parse
 import urllib.request
 import uuid
 
+_HERE = os.path.dirname(os.path.abspath(__file__))
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+import wangcai_ledger as ledger
+from wangcai_ledger import LedgerError
+
 HOME = os.path.expanduser("~")
-DSH_HOME = os.environ.get("DSH_HOME") or os.path.join(HOME, ".dsh")
 HERE = os.path.dirname(os.path.abspath(__file__))
+DSH_HOME = os.environ.get("DSH_HOME") or os.path.join(HOME, ".dsh")
 CRED = os.path.join(DSH_HOME, ".credentials.yaml")
 WORKSPACE_STORE = os.path.join(DSH_HOME, "storages", "workspace.json")
 ATTACHMENT_ROOT = os.path.join(DSH_HOME, "attachments", "v1", "objects")
 FILE_ATTACHMENT_ROOT = os.path.join(DSH_HOME, "attachments", "v1", "file-objects")
+WANGCAI_DATA_DIR = os.path.abspath(os.environ.get("WANGCAI_DATA_DIR") or os.path.join(DSH_HOME, "wangcai"))
+INBOX_DIR = os.path.join(WANGCAI_DATA_DIR, "inbox")
+INBOX_FILES_DIR = os.path.join(INBOX_DIR, "files")
+TOKEN_FILE = os.path.join(HERE, "bridge_token.txt")
 DEVICES_FILE = os.path.join(HERE, "remote_devices.json")
 PAIRING_FILE = os.path.join(HERE, "remote_pairing.json")
 IDENTITY_FILE = os.path.join(HERE, "bridge_identity.json")
 NAME_FILE = os.path.join(HERE, "bridge_name.txt")
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.5.0"
 PAIR_PREFIX = "zlc-pair:"
 PORT = int(os.environ.get("BRIDGE_PORT", "3000"))
 
@@ -701,6 +713,71 @@ def _subagent_address(session_id):
     return None
 
 
+DELIVERY_ID_RE = re.compile(r"wc_[0-9a-f]{24}")
+
+
+def _utcnow():
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
+def _parse_utc(text):
+    return datetime.datetime.fromisoformat(str(text).replace("Z", "+00:00"))
+
+
+def _delivery_record(delivery_id):
+    """Return (metadata, data path) for a live outbox item, never an arbitrary path."""
+    if not DELIVERY_ID_RE.fullmatch(str(delivery_id or "")):
+        return None
+    meta_path = os.path.join(INBOX_DIR, delivery_id + ".json")
+    data_path = os.path.join(INBOX_FILES_DIR, delivery_id)
+    try:
+        with open(meta_path, encoding="utf-8") as fh:
+            meta = json.load(fh)
+        if not isinstance(meta, dict) or meta.get("id") != delivery_id:
+            return None
+        if _parse_utc(meta.get("expiresAt")) <= _utcnow():
+            for path in (meta_path, data_path):
+                try:
+                    os.unlink(path)
+                except FileNotFoundError:
+                    pass
+            return None
+        if os.path.islink(data_path) or not os.path.isfile(data_path):
+            return None
+        return meta, data_path
+    except (OSError, ValueError, TypeError, json.JSONDecodeError):
+        return None
+
+
+def list_deliveries(session_id):
+    """Files emitted by the agent for one session; public metadata only."""
+    rows = []
+    try:
+        names = sorted(os.listdir(INBOX_DIR))
+    except OSError:
+        return rows
+    for name in names:
+        if not name.endswith(".json") or not DELIVERY_ID_RE.fullmatch(name[:-5]):
+            continue
+        found = _delivery_record(name[:-5])
+        if not found:
+            continue
+        meta, data_path = found
+        if meta.get("sessionId") != session_id:
+            continue
+        try:
+            if os.path.getsize(data_path) != int(meta.get("bytes", -1)):
+                continue
+        except (OSError, ValueError, TypeError):
+            continue
+        rows.append({
+            "id": meta["id"], "name": str(meta.get("name") or "文件"), "bytes": int(meta["bytes"]),
+            "mediaType": str(meta.get("mediaType") or "application/octet-stream"),
+            "createdAt": str(meta.get("createdAt") or ""),
+        })
+    return sorted(rows, key=lambda row: row["createdAt"])
+
+
 def history(session_id):
     try:
         value = rpc("session/events", {"address": {"kind": "session", "sessionId": session_id}, "maxMessages": 260}, timeout=40) or {}
@@ -754,6 +831,13 @@ def history(session_id):
             text = _text_of(msg.get("content"))
             if text.strip():
                 messages.append({"seq": seq, "role": "assistant", "text": text[:30000], "time": stamp, "model": (msg.get("source") or {}).get("model") or ""})
+    # Agent-sent files are local outbox items, authenticated by the normal device token.
+    # Each is its own assistant row so a file accompanied by no prose is still visible.
+    for item in list_deliveries(session_id):
+        messages.append({
+            "seq": "delivery:" + item["id"], "role": "assistant", "text": "", "time": item["createdAt"],
+            "model": "", "files": [item], "delivered": True,
+        })
     return {"ok": True, "sessionId": session_id, "cursor": value.get("cursor"), "messages": messages[-160:], "truncated": bool(value.get("hasMore")) or len(records) >= 260}
 
 
@@ -798,7 +882,8 @@ def create_session(workspace_id=None, cwd=None):
     elif cwd:
         args["cwd"] = cwd
     else:
-        args["cwd"] = HOME
+        # 市场插件的新会话按通用默认落在用户目录；本机微信通道的独立桥沿用微信工作区。
+        args["cwd"] = os.path.join(HOME, ".dsh", "im") if os.environ.get("WANGCAI_LOCAL_BRIDGE") == "1" else HOME
     value = rpc("session/create", args) or {}
     sid = value.get("sessionId")
     if not sid:
@@ -848,7 +933,7 @@ _identity_lock = threading.Lock()
 
 
 def _default_computer_name():
-    """不读取系统主机名；用户可用配置 name 或 BRIDGE_NAME 设置自己的显示名。"""
+    """全新安装默认使用中性名称；用户自定义名称由 BRIDGE_NAME / bridge_name.txt 提供。"""
     return "我的电脑"
 
 
@@ -1094,6 +1179,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
             elif re.fullmatch(r"/api/v1/sessions/[^/]+/messages", path):
                 sid = urllib.parse.unquote(path.split("/")[4])
                 self._json(200, history(sid))
+            elif re.fullmatch(r"/api/v1/wangcai/files/wc_[0-9a-f]{24}", path):
+                found = _delivery_record(path.rsplit("/", 1)[1])
+                if not found:
+                    self._json(404, {"ok": False, "error": "file not found or expired"})
+                    return
+                meta, file_path = found
+                with open(file_path, "rb") as fh:
+                    raw = fh.read(128 * 1024 * 1024 + 1)
+                if len(raw) > 128 * 1024 * 1024:
+                    self._json(413, {"ok": False, "error": "file too large"})
+                    return
+                mime = str(meta.get("mediaType") or "application/octet-stream")
+                self._bytes(200, raw, mime, download_name=str(meta.get("name") or "文件"))
             elif re.fullmatch(r"/api/v1/attachments/[^/]+", path):
                 aid = urllib.parse.unquote(path.rsplit("/", 1)[1])
                 file_path = attachment_path(aid)
@@ -1124,11 +1222,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 rows, _, _, _ = list_sessions()
                 hits = [r for r in rows if not r.get("blank") and (not q or q in r["title"].lower() or q in r["cwd"].lower() or q in r["workspaceTitle"].lower())]
                 self._json(200, {"ok": True, "sessions": hits[:60]})
+            elif path == "/api/v1/wangcai/ledger/state":
+                self._json(200, ledger.state((query.get("month") or [None])[0]))
             elif path in ("/sessions", "/api/sessions"):
                 rows, _, _, _ = list_sessions()
                 self._json(200, {"ok": True, "sessions": rows})
             else:
                 self._json(404, {"ok": False, "error": "not found"})
+        except LedgerError as exc:
+            self._json(exc.status, {"ok": False, "error": str(exc)})
         except RpcError as exc:
             self._json(502, {"ok": False, "error": str(exc)})
         except Exception as exc:
@@ -1174,6 +1276,35 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if path == "/api/v1/chat":
                 self._chat(body)
                 return
+            if path.startswith("/api/v1/wangcai/ledger/"):
+                action = path.rsplit("/", 1)[1]
+                if action == "transaction":
+                    if body.get("action") == "delete" or (body.get("id") and "amount" not in body and body.get("delete") is True):
+                        self._json(200, ledger.delete_transaction(body.get("id")))
+                    else:
+                        self._json(200, ledger.save_transaction(body))
+                elif action == "delete":
+                    self._json(200, ledger.delete_transaction(body.get("id")))
+                elif action == "category":
+                    if body.get("action") == "delete":
+                        self._json(200, ledger.delete_category(body.get("id")))
+                    else:
+                        self._json(200, ledger.save_category(body))
+                elif action == "account":
+                    self._json(200, ledger.save_account(body))
+                elif action == "tag":
+                    if body.get("action") == "delete":
+                        self._json(200, ledger.delete_tag(body.get("id")))
+                    else:
+                        self._json(200, ledger.save_tag(body))
+                elif action in ("balance", "balance-item"):
+                    if body.get("action") == "delete":
+                        self._json(200, ledger.delete_balance_item(body.get("id")))
+                    else:
+                        self._json(200, ledger.save_balance_item(body))
+                else:
+                    self._json(404, {"ok": False, "error": "not found"})
+                return
             sid = body.get("sessionId") or ""
             if path in ("/api/v1/commands/execute", "/api/v1/commands"):
                 self._json(200, execute_command(sid, body.get("line")))
@@ -1197,6 +1328,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._json(200, bootstrap(device=self._device))
             else:
                 self._json(404, {"ok": False, "error": "not found"})
+        except LedgerError as exc:
+            self._json(exc.status, {"ok": False, "error": str(exc)})
         except ValueError as exc:
             self._json(400, {"ok": False, "error": str(exc)})
         except RpcError as exc:
@@ -1234,13 +1367,29 @@ class Handler(http.server.BaseHTTPRequestHandler):
             state = rpc("session/state", {"sessionId": sid}) or {}
             cursor = int(state.get("cursor") or 0)
             request_id = str(uuid.uuid4())
+            seen_deliveries = {item["id"] for item in list_deliveries(sid)}
             emit("start", sessionId=sid, requestId=request_id, cursor=cursor)
             rpc("session/prompt", {"requestId": request_id, "sessionId": sid, "mode": "queue", "content": content}, timeout=25)
             emit("accepted")
             deadline = time.time() + 600
             last_status = ""
             got_text = False
+            got_attachment = False
             idle_count = 0
+
+            def flush_deliveries():
+                nonlocal got_attachment
+                sent = False
+                for item in list_deliveries(sid):
+                    if item["id"] in seen_deliveries:
+                        continue
+                    seen_deliveries.add(item["id"])
+                    got_attachment = True
+                    if not emit("files", files=[item], seq="delivery:" + item["id"], time=item["createdAt"]):
+                        disconnected["v"] = True
+                    sent = True
+                return sent
+
             while time.time() < deadline:
                 value = rpc("session/wait", {"sessionId": sid, "afterSeq": cursor, "timeoutMs": 1200, "maxMessages": 64}, timeout=8) or {}
                 records = ((value.get("output") or {}).get("records")) or []
@@ -1271,8 +1420,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     elif typ == "turn/end":
                         reason = data.get("reason") or {}
                         kind = reason.get("kind") or "completed"
+                        flush_deliveries()
                         emit("done", reason=kind, text=(reason.get("message") or "")[:500], seq=seq)
                         return
+                flush_deliveries()
                 state = value.get("state") or {}
                 cur = state.get("cursor")
                 if isinstance(cur, int):
@@ -1283,7 +1434,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return
                 # state.active 只表示会话已装载，不代表正在生成；generation 看 running。
                 if value.get("reason") == "idle" and not state.get("running"):
-                    if got_text:
+                    if got_text or got_attachment:
+                        flush_deliveries()
                         emit("done", reason="completed", seq=cursor)
                         return
                     idle_count += 1

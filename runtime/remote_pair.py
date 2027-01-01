@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""掌上来财 · 本机配对管理（只在电脑终端运行，不经过网络）。
+"""旺财 · 本机配对管理（只在电脑终端运行，不经过网络）。
 
 用法:
   python3 remote_pair.py                 生成 6 位一次性配对码（默认 10 分钟有效）
@@ -95,7 +95,7 @@ def revoke(target):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="掌上来财本机配对管理")
+    parser = argparse.ArgumentParser(description="旺财本机配对管理")
     parser.add_argument("--ttl", type=int, default=600, help="配对码有效期秒数，默认 600（10 分钟）")
     parser.add_argument("--list", action="store_true", help="列出已配对设备")
     parser.add_argument("--revoke", metavar="DEVICE_ID", help="撤销指定设备；all 撤销全部")

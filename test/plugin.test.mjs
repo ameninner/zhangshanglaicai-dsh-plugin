@@ -82,9 +82,9 @@ test('runtime preparation copies only code and pair helper, never credentials', 
   const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'zlc-plugin-copy-'))
   try {
     const runtime = prepareRuntime(stateDir)
-    assert.deepEqual(fs.readdirSync(runtime).sort(), ['remote_bridge.py', 'remote_pair.py'])
+    assert.deepEqual(fs.readdirSync(runtime).sort(), ['remote_bridge.py', 'remote_pair.py', 'wangcai_ledger.py'])
     assert.ok(fs.statSync(stateDir).isDirectory())
-    for (const name of ['remote_bridge.py', 'remote_pair.py']) {
+    for (const name of ['remote_bridge.py', 'remote_pair.py', 'wangcai_ledger.py']) {
       assert.deepEqual(fs.readFileSync(path.join(runtime, name)), fs.readFileSync(path.join(root, 'runtime', name)))
       if (process.platform !== 'win32') assert.equal(fs.statSync(path.join(runtime, name)).mode & 0o777, 0o600)
     }
@@ -127,7 +127,7 @@ test('bundled bridge starts on an isolated port, survives a second plugin instan
   assert.ok(await waitFor(() => isBridgeHealthy(port)), `bridge did not become healthy: ${JSON.stringify(primary.logs)}`)
   const health = await (await fetch(`http://127.0.0.1:${port}/health`)).json()
   assert.equal(health.service, 'zhangshanglaicai-remote')
-  assert.equal(health.version, '1.0.0')
+  assert.equal(health.version, '1.5.0')
   assert.equal(health.computerName, '我的电脑')
   secondary = harness(port, secondaryState)
   assert.ok(await waitFor(() => secondary.logs.some(([, line]) => line.includes('already in use by another bridge process'))))

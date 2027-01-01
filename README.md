@@ -1,6 +1,6 @@
-# 掌上来财 · DSH 插件
+# 旺财 · DSH 插件
 
-把当前 DeepSeek Harness（DSH）的会话、聊天、模型切换和附件能力，通过一个带设备配对的本机桥接服务提供给「掌上来财」Android 客户端。一个手机客户端可以分别配对多台安装了本插件的电脑。
+把当前 DeepSeek Harness（DSH）的会话、聊天、模型切换和附件能力，通过一个带设备配对的本机桥接服务提供给「旺财」Android 客户端。一个手机客户端可以分别配对多台安装了本插件的电脑。
 
 本仓库/包只包含 **DSH 桌面端插件和桥接服务**，不包含 Android APK、DeepSeek 账号、API Key 或任何已配对设备凭证。
 
@@ -10,6 +10,10 @@
 - 会话目录、历史、搜索、导出、新建会话、重命名、归档、置顶。
 - 发送消息（文本、图片、文件）、流式事件、停止生成、执行斜杠命令。
 - 读取 DSH 当前模型目录，选择会话模型与推理档位。
+- 本地记账：收支明细、分类、自定义标签、月度统计、资产/负债账本和可选 AI 分析摘要；电脑保存主账本，手机保留最近读取的缓存与离线待同步队列，恢复连接后自动同步。
+- 分类可新增和删除：手机端「管理分类」按支出/收入维护名称与图标；删除只是停用，历史账目、原名、统计和 AI 摘要仍保留，至少保留一个可用分类。
+- 标签可新增、改名、删除：标签管理页独立保存；改名同步到所有关联账目与统计，删除只解除标签关系，不删除账目、不改金额和结余。
+- 资产账本：手动记录当前资产与负债余额，实时计算总资产、总负债、净资产；余额为时点值，不随日常收支自动变化。
 - 设备配对：一次性 6 位码、10 分钟有效期、最多 5 次尝试；已配对设备以独立 token 访问，服务端只保存 token 摘要。
 - 无 npm 运行依赖、无原生构建步骤；运行只需要 Node.js（DSH 已自带）和 Python 3.8+。
 
@@ -26,15 +30,15 @@
 ### 从 npm 安装
 
 ```bash
-dsh plugin --profile desktop add dsh-zhangshanglaicai@1.0.0
+dsh plugin --profile desktop add dsh-zhangshanglaicai@1.5.0
 ```
 
 ### 从 GitHub Release 安装
 
-下载 GitHub Release 中的 `dsh-zhangshanglaicai-1.0.0.tgz`，然后执行：
+下载 GitHub Release 中的 `dsh-zhangshanglaicai-1.5.0.tgz`，然后执行：
 
 ```bash
-dsh plugin --profile desktop add ./dsh-zhangshanglaicai-1.0.0.tgz
+dsh plugin --profile desktop add ./dsh-zhangshanglaicai-1.5.0.tgz
 ```
 
 也可以在 DSH 的插件管理界面选择本地插件包安装。安装后重启或重新加载 DSH，让插件生效。
@@ -61,7 +65,7 @@ dsh plugin --profile desktop add ./dsh-zhangshanglaicai-1.0.0.tgz
 
    如果系统已安装本包的命令行入口，也可以直接运行 `zhangshanglaicai-pair`。
 
-3. 打开「掌上来财」Android 客户端，添加电脑，填写电脑地址、端口和刚生成的 6 位配对码。配对码默认 10 分钟有效，只能成功使用一次。
+3. 打开「旺财」Android 客户端，添加电脑，填写电脑地址、端口和刚生成的 6 位配对码。配对码默认 10 分钟有效，只能成功使用一次。
 
 4. 查看、撤销已配对设备：
 
@@ -82,6 +86,7 @@ dsh plugin --profile desktop add ./dsh-zhangshanglaicai-1.0.0.tgz
 | `BRIDGE_NAME` | `我的电脑` | 手机端显示的电脑名称。插件不会读取系统主机名作为默认显示名。 |
 | `ZHANGSHANGLAICAI_STATE_DIR` | `~/.dsh/zhangshanglaicai` | 本插件的运行代码副本、配对状态与设备凭证目录。 |
 | `ZHANGSHANGLAICAI_PYTHON` | 自动查找 | 指定 Python 可执行文件。 |
+| `WANGCAI_DATA_DIR` | `~/.dsh/wangcai` | 本地账本数据库和附件发件箱的数据目录；不会随插件发布或上传。 |
 
 插件 config 也接受同义键 `port`、`name`、`stateDir`、`python`。
 
